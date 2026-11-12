@@ -15,6 +15,7 @@
         "test": "bun test tests"
     },
     "dependencies": {
+        "@ratmath/analytic": "workspace:*",
         "@ratmath/core": "workspace:*"
     }
 }

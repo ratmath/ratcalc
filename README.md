@@ -57,6 +57,17 @@ Each line is one input; declarations (`let`, `const`, `var`, `function`,
 - One value at a time: `hex(x)`, `bin(x)`, `oct(x)`, `inBase(x, 7)`, `cf(x)`,
   `mix(x)`, `deci(x, 40)`, `sci(x, 6)`. Base text uses RiX prefixes, so
   ``R`0x1.#5` `` reads it back.
+- `A`: certified functions from `@ratmath/analytic` at 30 digits. Every
+  answer is an interval proven to contain the true value:
+  ``A.exp(R`1/3`)`` → `1.39561242508608952862812531960[2:3]`,
+  ``A.sin(R`-1:1`)`` (the true range), `A.pi`, `A.e`, Taylor models
+  (``m = A.model(x => A.exp(A.sin(x)), R`0:1`)``, then `m.at(…)`,
+  `m.range()`, `m.integral()`, `m.describe()`), certified integrals
+  (`A.integral(x => A.exp(A.sin(x)), 0, 1)`), ranges and user series.
+  `analytic({ digits: 60 })` makes another precision; `help("analytic")`
+  lists it all with examples. Intervals whose exact form is long display
+  rounded outward to `digits(n)` places (`1.2[3:6]` means 1.23:1.26);
+  `display("exact")` shows the exact endpoints.
 - `help()`, `help(x)` (the methods a value has, with examples), `vars()`,
   `clear()`, `show(value)`, `ans`.
 - Terminal commands: `.help`, `.vars`, `.clear`, `.exit`.

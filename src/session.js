@@ -16,6 +16,7 @@
  * adds a Content-Security-Policy that blocks network access and imports.
  */
 import * as Core from "@ratmath/core";
+import { createScope, TaylorModel } from "@ratmath/analytic";
 
 const { Integer, Rational, RationalInterval } = Core;
 
@@ -202,6 +203,31 @@ function formatRational(value, mode, digits, settings = {}) {
   return decimal === exact ? exact : `${exact} = ${decimal}`;
 }
 
+/**
+ * An interval containing `interval` with endpoints rounded outward to `places`
+ * decimal places, written with the shared prefix factored out when the
+ * endpoints agree past the decimal point: 1.2[3:6] means 1.23:1.26.
+ */
+export function roundedInterval(interval, places) {
+  const scale = new Rational(10n ** BigInt(places));
+  const lo = interval.low.multiply(scale).floor();
+  const hi = interval.high.multiply(scale).ceil();
+  const text = (n) => {
+    const digits = (n < 0n ? -n : n).toString().padStart(places + 1, "0");
+    const whole = digits.slice(0, digits.length - places);
+    const fraction = digits.slice(digits.length - places);
+    return `${n < 0n ? "-" : ""}${whole}${places ? `.${fraction}` : ""}`;
+  };
+  const a = text(lo);
+  const b = text(hi);
+  if (a === b) return a;
+  let shared = 0;
+  while (shared < a.length && a.length === b.length && a[shared] === b[shared]) shared += 1;
+  const point = a.indexOf(".");
+  if (point === -1 || shared <= point + 1) return `${a}:${b}`;
+  return `${a.slice(0, shared)}[${a.slice(shared)}:${b.slice(shared)}]`;
+}
+
 /** Display text for any session value; Core values are shown exactly. */
 export function formatValue(value, options = {}) {
   const { mode = "both", digits = 30, depth = 0, base = null } = options;
@@ -217,11 +243,24 @@ export function formatValue(value, options = {}) {
   if (value instanceof RationalInterval) {
     const exact = `${value.low.toString()}:${value.high.toString()}`;
     if (mode === "exact" || (value.low.denominator === 1n && value.high.denominator === 1n)) return exact;
-    const decimal = plainDecimal(value.toRepeatingDecimal({ limit: digits })) ?? `${value.low.toDecimal(digits)}:${value.high.toDecimal(digits)}`;
+    let decimal = null;
+    try {
+      decimal = plainDecimal(value.toRepeatingDecimal({ limit: digits }));
+    } catch {
+      // A period longer than the limit: fall through to the rounded form.
+    }
+    // Long endpoints (certified results, for instance): an outward-rounded
+    // enclosure at `digits` places, e.g. 1.3956[12:13]; R reads it back.
+    if (decimal === null || decimal.length > 2 * digits + 24) {
+      const rounded = roundedInterval(value, digits);
+      if (mode === "decimal" || exact.length > 2 * digits + 24) return rounded;
+      return `${exact} ⊆ ${rounded}`;
+    }
     if (mode === "decimal") return decimal;
     return decimal === exact ? exact : `${exact} = ${decimal}`;
   }
   if (isCore(value)) return value.toString();
+  if (value instanceof TaylorModel) return value.toString();
   if (value === undefined) return "undefined";
   if (value === null) return "null";
   if (typeof value === "string") return depth === 0 ? value : JSON.stringify(value);
@@ -265,8 +304,44 @@ Display (all results):  display("both" | "exact" | "decimal" | "mixed" | "cf" | 
 One value:  hex(x) bin(x) oct(x) inBase(x, 7) cf(x) mix(x) deci(x, 40) sci(x, 6)
 Methods:    help(x) lists what a value can do, e.g. help(R\`355/113\`)
             x.convergents()  x.bestApproximation(100)  x.toContinuedFraction()
+Certified:  A.exp(R\`1/3\`)  A.sin(R\`-1:1\`)  A.integral(t => A.exp(A.sin(t)), 0, 1)
+            proven enclosures and Taylor models (@ratmath/analytic); help("analytic")
 Commands:   help() vars() clear()   (terminal: .help .vars .clear .exit)
 JavaScript numbers like 0.1 are inexact; results that are plain numbers say so.`;
+
+export const ANALYTIC_HELP = `Certified functions: A (@ratmath/analytic at 30 digits)
+Every answer is a rational interval proven to contain the true value. Long
+intervals display rounded outward (1.2[3:6] means 1.23:1.26); display("exact")
+shows the exact endpoints.
+
+Values:   A.exp A.log A.log1p A.sqrt A.sin A.cos A.tan A.atan A.sinh A.cosh A.tanh
+  A.exp(R\`1/3\`)       -> 1.39561242508608952862812531960[2:3]   (= ...602:...603)
+  A.sin(R\`-1:1\`)      -> about -0.8415:0.8415 (the true range, not the naive ±1.18)
+  A.log(R\`0:1\`)       -> AnalyticError: the argument must stay above 0
+  A.pi  A.e            30-digit intervals;  deci(A.pi, 40) shows more of one
+  B = analytic({ digits: 60 }); B.atan(R\`1/5\`)    another precision (or { bits, order })
+
+Taylor models: a polynomial in (x - centre) with exact coefficients plus a
+certified remainder that holds on the whole domain.
+  m = A.model(x => A.exp(A.sin(x)), R\`0:1\`)   inside, x is a model: use methods
+  m.at(R\`1/3\`)  m.range()  m.integral()  m.integrate()  m.describe()
+  m.coefficients  m.remainder
+  A.model(x => A.atan(x).divide(x.add(1)), R\`0:1\`).describe()
+  Model arithmetic: .add .subtract .multiply .divide .negate .pow(n); numbers mix in.
+
+Integrals and ranges (split into pieces, each a model):
+  A.integral(x => A.exp(A.sin(x)), 0, 1)       -> 1.631869608418051[16...:53...]
+  A.integral(t => A.exp(t.multiply(t).negate()), 0, 1, { pieces: 8 })  -> 0.746824132812427025[33...:46...]
+  A.range(x => x.multiply(A.cos(x)), R\`0:3\`)
+
+Your own power series, with a rule that bounds the tail:
+  s = A.series(R\`-1/2:1/2\`, { centre: 0, coefficient: k => R\`1/2^\${k}\`, rule: "ratio", q: R\`1/4\` })
+  s.at(R\`1/4\`)   (the sum is 2/(2 - x))
+  rules: "lagrange" (M bounds the next derivative), "ratio" (q < 1), "alternating",
+  "explicit" (error). ratio and alternating are checked on the next 32 terms.
+
+Hypotheses that fail (log near 0, a point outside a model's domain, a divisor whose
+range contains 0) raise AnalyticError with the reason, never an unproven value.`;
 
 // One-line notes for the methods people reach for, by Core type.
 const METHOD_NOTES = {
@@ -345,7 +420,14 @@ export function createSession(options = {}) {
   const builtins = {
     ...Core,
     R: Core.R,
-    help: (...args) => (args.length ? describeMethods(args[0]) : HELP_TEXT),
+    help: (...args) => {
+      if (!args.length) return HELP_TEXT;
+      if (args[0] === "analytic" || args[0] === builtins.A || args[0] === builtins.analytic) return ANALYTIC_HELP;
+      if (args[0] instanceof TaylorModel) return `${args[0].describe()}\n\n${describeMethods(args[0])}`;
+      return describeMethods(args[0]);
+    },
+    A: createScope({ digits: 30 }),
+    analytic: (options = {}) => createScope(options),
     display(mode) {
       if (mode === undefined) return settings.mode;
       if (!DISPLAY_MODES.includes(mode)) throw new Error(`display mode must be one of ${DISPLAY_MODES.join(", ")}`);
