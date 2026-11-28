@@ -183,7 +183,7 @@ export function formatScientific(value, significant = 10) {
   while (magnitude.lessThan(ten.pow(exponent))) exponent -= 1;
   while (!magnitude.lessThan(ten.pow(exponent + 1))) exponent += 1;
   const scaled = magnitude.divide(ten.pow(exponent - significant + 1));
-  let units = scaled.round("half-even");
+  let units = BigInt(scaled.round("half-even"));
   if (units === 10n ** BigInt(significant)) { units /= 10n; exponent += 1; }
   const text = units.toString();
   const mantissa = `${text[0]}${text.length > 1 ? `.${text.slice(1).replace(/0+$/, "")}` : ""}`.replace(/\.$/, "");
@@ -210,8 +210,8 @@ function formatRational(value, mode, digits, settings = {}) {
  */
 export function roundedInterval(interval, places) {
   const scale = new Rational(10n ** BigInt(places));
-  const lo = interval.low.multiply(scale).floor();
-  const hi = interval.high.multiply(scale).ceil();
+  const lo = BigInt(interval.low.multiply(scale).floor());
+  const hi = BigInt(interval.high.multiply(scale).ceil());
   const text = (n) => {
     const digits = (n < 0n ? -n : n).toString().padStart(places + 1, "0");
     const whole = digits.slice(0, digits.length - places);
