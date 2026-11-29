@@ -16,6 +16,7 @@
  * adds a Content-Security-Policy that blocks network access and imports.
  */
 import * as Core from "@ratmath/core";
+import { Refinement } from "@ratmath/core/refine";
 import { createScope, TaylorModel } from "@ratmath/analytic";
 
 const { Integer, Rational, RationalInterval } = Core;
@@ -28,6 +29,47 @@ const BLOCKED = new Set([
   "sessionStorage", "indexedDB", "document", "window", "self", "top", "parent",
   "globalThis", "global", "opener", "frames",
 ]);
+
+const SHELF_TAG = Symbol("ratcalc.shelf");
+
+// The RatMath Shelf libraries (npm `ratmath`), each its own namespace. The
+// session gets the bundle from its host: createSession({ shelf }) or
+// session.useShelf(shelf) once a page has loaded it.
+export const SHELF_NAMES = [
+  "algebraic", "analytic", "discrete", "logic", "structures", "linalg", "numtheory",
+  "geo", "complex", "chaos", "stats", "symbolic", "graphics", "finance",
+];
+const SHELF_GLOBALS = new Set([...SHELF_NAMES, "Ratmath"]);
+const shelfLibraries = new WeakMap(); // namespace -> library name
+
+/**
+ * The Shelf namespaces as calculator names. `analytic` was already a function
+ * that makes a certified scope (analytic({ digits: 60 })); it stays callable
+ * and also carries the library's exports (analytic.TaylorModel, ...).
+ */
+function shelfBuiltins(shelf) {
+  const out = { Ratmath: shelf };
+  shelfLibraries.set(shelf, "shelf");
+  for (const name of SHELF_NAMES) {
+    if (!shelf[name]) continue;
+    out[name] = shelf[name];
+    shelfLibraries.set(shelf[name], name);
+  }
+  const library = shelf.analytic;
+  const analytic = (options = {}) => createScope(options);
+  for (const key of Object.keys(library ?? {})) {
+    if (key === "default") continue;
+    Object.defineProperty(analytic, key, { value: library[key], enumerable: true, configurable: true, writable: false });
+  }
+  analytic[SHELF_TAG] = "analytic";
+  out.analytic = analytic;
+  return out;
+}
+
+function isShelfNamespace(value) {
+  return (value !== null && typeof value === "object" && shelfLibraries.has(value) && shelfLibraries.get(value) !== "shelf") ||
+    (typeof value === "function" && value[SHELF_TAG] !== undefined);
+}
 
 const DISPLAY_MODES = ["both", "exact", "decimal", "mixed", "cf", "sci"];
 
@@ -259,6 +301,9 @@ export function formatValue(value, options = {}) {
     if (mode === "decimal") return decimal;
     return decimal === exact ? exact : `${exact} = ${decimal}`;
   }
+  // Shelf answers that refine (linalg, graphics, analytic): show the exact
+  // answer; .quick on the value is the float preview.
+  if (value instanceof Refinement) return formatValue(value.exact(), options);
   if (isCore(value)) return value.toString();
   if (value instanceof TaylorModel) return value.toString();
   if (value === undefined) return "undefined";
@@ -274,8 +319,23 @@ export function formatValue(value, options = {}) {
   if (value instanceof Map) return `Map {${[...value].map(([k, v]) => `${formatValue(k, inner)} => ${formatValue(v, inner)}`).join(", ")}}`;
   if (value instanceof Set) return `Set {${[...value].map((item) => formatValue(item, inner)).join(", ")}}`;
   if (value instanceof Error) return `${value.name}: ${value.message}`;
+  if (shelfLibraries.get(value) === "shelf") return `[Ratmath: Core and the RatMath Shelf; help("shelf") lists the libraries]`;
+  if (isShelfNamespace(value)) return `[library ${shelfNameOf(value)}: ${Object.keys(value).length} names; help(${shelfNameOf(value)}) lists them]`;
+  // Shelf values (Matrix, Graph, Expr, Complex, ...) describe themselves.
+  if (Object.getPrototypeOf(value) !== Object.prototype && typeof value.toString === "function" && value.toString !== Object.prototype.toString) {
+    try {
+      const text = value.toString();
+      if (typeof text === "string") return text;
+    } catch {
+      // Fall through to the field listing.
+    }
+  }
   const entries = Object.entries(value);
   return `{${entries.map(([k, v]) => `${k}: ${formatValue(v, inner)}`).join(", ")}}`;
+}
+
+function shelfNameOf(value) {
+  return (typeof value === "function" ? value[SHELF_TAG] : shelfLibraries.get(value)) ?? "library";
 }
 
 // --- help ---------------------------------------------------------------
@@ -304,6 +364,8 @@ Display (all results):  display("both" | "exact" | "decimal" | "mixed" | "cf" | 
 One value:  hex(x) bin(x) oct(x) inBase(x, 7) cf(x) mix(x) deci(x, 40) sci(x, 6)
 Methods:    help(x) lists what a value can do, e.g. help(R\`355/113\`)
             x.convergents()  x.bestApproximation(100)  x.toContinuedFraction()
+Shelf:      every RatMath Shelf library by name: linalg, stats, symbolic, numtheory, ...
+            linalg.det([[1, 2], [3, 4]])  numtheory.factor(360)  help("shelf"), help(linalg)
 Certified:  A.exp(R\`1/3\`)  A.sin(R\`-1:1\`)  A.integral(t => A.exp(A.sin(t)), 0, 1)
             proven enclosures and Taylor models (@ratmath/analytic); help("analytic")
 Commands:   help() vars() clear()   (terminal: .help .vars .clear .exit)
@@ -342,6 +404,65 @@ Your own power series, with a rule that bounds the tail:
 
 Hypotheses that fail (log near 0, a point outside a model's domain, a divisor whose
 range contains 0) raise AnalyticError with the reason, never an unproven value.`;
+
+const SHELF_BLURBS = {
+  algebraic: "exact algebraic numbers, polynomial roots and factoring, number fields",
+  analytic: "certified functions, Taylor models, integrals, series, ODEs, Fourier",
+  discrete: "graphs, combinatorics, recurrences, linear programming, games, voting",
+  logic: "propositional and first-order logic, proofs, automata, Turing machines",
+  structures: "groups, rings, several-variable polynomials, Gröbner bases, Galois",
+  linalg: "exact matrices: det, inverse, solve, eigenvalues, decompositions",
+  numtheory: "primes, factoring, congruences, continued fractions, class groups, p-adics",
+  geo: "Euclidean, spherical, hyperbolic, projective and finite geometries; proofs",
+  complex: "exact complex numbers, Möbius maps, contours, quaternions (complex.cayley)",
+  chaos: "iterated maps, bifurcations, flows, fractals, cellular automata",
+  stats: "datasets, distributions, tests, regression, seeded simulation",
+  symbolic: "expressions: simplify, solve, differentiate, integrate, limits, sums",
+  graphics: "exact plots as SVG and text: functions, curves, regions, charts",
+  finance: "interest, annuities, loans, bonds, portfolios, scenario simulation",
+};
+
+export const SHELF_HELP = `The RatMath Shelf: every library is a name in RatCalc.
+Call its functions with dot notation, e.g. linalg.det(...); help(linalg) lists
+one library's names. Ratmath is the whole bundle (Core + Shelf) as one object.
+
+${SHELF_NAMES.map((name) => `  ${name.padEnd(11)}${SHELF_BLURBS[name] ?? ""}`).join("\n")}
+
+Examples:
+  M = [[1, 2], [3, 4]]; linalg.det(M)                -> -2
+  linalg.inverse([[2, 1], [1, 2]])                   exact inverse
+  linalg.det(M).quick                                the float preview of a refining answer
+  numtheory.factor(360)                              prime factorisation
+  symbolic.simplify("(x^2 - 1)/(x - 1)")             -> x + 1
+  stats.mean([1, 2, 3, 4])                           -> 5/2
+  analytic({ digits: 60 }) still makes a certified scope; A is the 30-digit one.
+Docs: https://ratmath.com/<library>/  (for instance https://ratmath.com/linalg/)`;
+
+/** The names one Shelf library offers, grouped (help(linalg)). */
+export function describeLibrary(library, name) {
+  const keys = Object.keys(library).filter((key) => key !== "default").sort();
+  const classes = keys.filter((key) => typeof library[key] === "function" && /^[A-Z]/.test(key));
+  const functions = keys.filter((key) => typeof library[key] === "function" && !/^[A-Z]/.test(key));
+  const values = keys.filter((key) => typeof library[key] !== "function");
+  const wrap = (list) => {
+    const lines = [];
+    let line = "";
+    for (const key of list) {
+      if (line && line.length + key.length + 2 > 76) { lines.push(`    ${line},`); line = ""; }
+      line = line ? `${line}, ${key}` : key;
+    }
+    if (line) lines.push(`    ${line}`);
+    return lines.join("\n");
+  };
+  return [
+    `${name}: ${SHELF_BLURBS[name] ?? "a RatMath Shelf library"}`,
+    `  docs: https://ratmath.com/${name}/`,
+    classes.length ? `  types:\n${wrap(classes)}` : null,
+    functions.length ? `  functions:\n${wrap(functions)}` : null,
+    values.length ? `  values:\n${wrap(values)}` : null,
+    name === "analytic" ? "  analytic(options) also makes a certified scope like A; help(\"analytic\") shows A." : null,
+  ].filter(Boolean).join("\n");
+}
 
 // One-line notes for the methods people reach for, by Core type.
 const METHOD_NOTES = {
@@ -416,13 +537,26 @@ export function createSession(options = {}) {
   const variables = new Map();
   const blocked = new Set([...BLOCKED, ...(options.blocked ?? [])]);
   const actions = { clear: options.onClear ?? (() => {}) };
+  let shelfLoading = Boolean(options.shelfLoading);
+  const shelfMissing = (name) => new ReferenceError(shelfLoading
+    ? `${name} is still loading (the RatMath Shelf); try again in a moment`
+    : `${name} needs the RatMath Shelf, which this calculator was started without`);
 
   const builtins = {
     ...Core,
     R: Core.R,
     help: (...args) => {
       if (!args.length) return HELP_TEXT;
-      if (args[0] === "analytic" || args[0] === builtins.A || args[0] === builtins.analytic) return ANALYTIC_HELP;
+      if (args[0] === "analytic" || args[0] === builtins.A) return ANALYTIC_HELP;
+      if (args[0] === "shelf" || args[0] === "Ratmath" || (args[0] && args[0] === builtins.Ratmath)) return SHELF_HELP;
+      if (isShelfNamespace(args[0])) {
+        const name = shelfNameOf(args[0]);
+        return describeLibrary(name === "analytic" ? builtins.Ratmath.analytic : args[0], name);
+      }
+      if (typeof args[0] === "string" && SHELF_NAMES.includes(args[0])) {
+        if (!builtins.Ratmath) return shelfMissing(args[0]).message;
+        return describeLibrary(builtins.Ratmath[args[0]], args[0]);
+      }
       if (args[0] instanceof TaylorModel) return `${args[0].describe()}\n\n${describeMethods(args[0])}`;
       return describeMethods(args[0]);
     },
@@ -471,7 +605,7 @@ export function createSession(options = {}) {
     has(_target, name) {
       if (typeof name !== "string") return false;
       if (name === "eval" || name === "__ratcalcSource") return false;
-      if (blocked.has(name) || variables.has(name) || Object.hasOwn(builtins, name)) return true;
+      if (blocked.has(name) || variables.has(name) || Object.hasOwn(builtins, name) || SHELF_GLOBALS.has(name)) return true;
       return !(name in globalThis);
     },
     get(_target, name) {
@@ -479,6 +613,7 @@ export function createSession(options = {}) {
       if (blocked.has(name)) throw new ReferenceError(`${String(name)} is not available in RatCalc`);
       if (variables.has(name)) return variables.get(name);
       if (Object.hasOwn(builtins, name)) return builtins[name];
+      if (SHELF_GLOBALS.has(name)) throw shelfMissing(name);
       throw new ReferenceError(`${String(name)} is not defined`);
     },
     set(_target, name, value) {
@@ -509,5 +644,14 @@ export function createSession(options = {}) {
     }
   }
 
-  return { evaluate, settings, variables, format: (value) => formatValue(value, settings) };
+  /** Make the RatMath Shelf (the npm `ratmath` bundle) available by name. */
+  function useShelf(shelf) {
+    Object.assign(builtins, shelfBuiltins(shelf));
+    shelfLoading = false;
+  }
+  /** The page could not load the Shelf: say so instead of "still loading". */
+  function shelfFailed() { shelfLoading = false; }
+  if (options.shelf) useShelf(options.shelf);
+
+  return { evaluate, settings, variables, useShelf, shelfFailed, format: (value) => formatValue(value, settings) };
 }

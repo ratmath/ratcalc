@@ -1,7 +1,8 @@
 # RatCalc (terminal)
 
 A JavaScript REPL with exact rational arithmetic from
-[RatMath Core](../../packages/core). Input is ordinary JavaScript; Core's
+[RatMath Core](../../core), and every library of the
+[RatMath Shelf](https://ratmath.com/shelf/) (npm `ratmath`) by name. Input is ordinary JavaScript; Core's
 classes and parsers are in scope, and the `R` tag turns exact-number
 expressions into Core values. Results that are Core values are shown exactly
 (fraction, repeating decimal, interval). RiX is a separate language; this is
@@ -68,6 +69,20 @@ Each line is one input; declarations (`let`, `const`, `var`, `function`,
   lists it all with examples. Intervals whose exact form is long display
   rounded outward to `digits(n)` places (`1.2[3:6]` means 1.23:1.26);
   `display("exact")` shows the exact endpoints.
+- The RatMath Shelf: each library of the npm `ratmath` bundle is a name —
+  `algebraic`, `analytic`, `discrete`, `logic`, `structures`, `linalg`,
+  `numtheory`, `geo`, `complex`, `chaos`, `stats`, `symbolic`, `graphics`,
+  `finance` — and `Ratmath` is the whole bundle.
+  `linalg.det([[1, 2], [3, 4]])` → `-2`, `linalg.inverse([[2, 1], [1, 2]])`,
+  `stats.mean([1, 2, 3, 4])` → `5/2 = 2.5`,
+  `symbolic.simplify("(x^2 - 1)/(x - 1)")` → `x + 1`, `numtheory.factor(360)`.
+  Answers that refine (linalg, graphics, some analytic calls) are shown
+  exactly; `.quick` on them is the float preview. Shelf values with their own
+  text (matrices, expressions, graphs) print it. `help("shelf")` lists the
+  libraries and `help(linalg)` one library's names; the docs are at
+  `https://ratmath.com/<library>/`. `analytic` is still the function that
+  makes a certified scope (`analytic({ digits: 60 })`) and now also carries
+  the library (`analytic.TaylorModel`).
 - `help()`, `help(x)` (the methods a value has, with examples), `vars()`,
   `clear()`, `show(value)`, `ans`.
 - Terminal commands: `.help`, `.vars`, `.clear`, `.exit`.
@@ -95,7 +110,12 @@ escapes are not available in calculator input. This is a convenience guard, not
 a security boundary; the web calculator also sets a Content-Security-Policy.
 
 The session engine (`src/session.js`, exported as `ratcalc/session`) is shared
-with the web calculator in `apps/webcalc`.
+with the web calculator in `apps/webcalc`. It does not import the Shelf
+itself: the host passes it in, `createSession({ shelf })` with
+`import * as Ratmath from "ratmath"` (the terminal does this), or
+`session.useShelf(Ratmath)` once it has loaded (the web page loads it after
+the first paint and passes `shelfLoading: true` until then). Without it the
+Shelf names answer with a short explanation and Core and `A` work as before.
 
 ## Tests
 

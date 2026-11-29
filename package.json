@@ -1,7 +1,7 @@
 {
     "name": "ratcalc",
     "version": "2.0.0",
-    "description": "Terminal calculator: a JavaScript REPL with RatMath Core exact arithmetic",
+    "description": "Terminal calculator: a JavaScript REPL with RatMath Core exact arithmetic and the whole RatMath Shelf",
     "main": "index.js",
     "bin": {
         "ratcalc": "index.js"
@@ -16,6 +16,7 @@
     },
     "dependencies": {
         "@ratmath/analytic": "workspace:*",
-        "@ratmath/core": "workspace:*"
+        "@ratmath/core": "workspace:*",
+        "ratmath": "workspace:*"
     }
 }
