@@ -7,6 +7,7 @@
  *   echo 'R`1/3 + 1/6`' | bun apps/calc/index.js
  */
 import { createInterface } from "node:readline";
+import * as Ratmath from "ratmath";
 import { createSession, HELP_TEXT } from "./src/session.js";
 
 /** Run one input line, handling dot commands; returns the text to print. */
@@ -26,7 +27,7 @@ function print(result) {
 }
 
 async function main(argv) {
-  const session = createSession();
+  const session = createSession({ shelf: Ratmath });
   const expression = argv.indexOf("-e");
   if (expression !== -1) {
     const result = runLine(session, argv[expression + 1] ?? "");
